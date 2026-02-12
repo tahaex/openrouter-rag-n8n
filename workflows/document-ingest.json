@@ -1,0 +1,216 @@
+{
+    "name": "OpenRouter RAG - Document Ingestion (NextCloud)",
+    "nodes": [
+        {
+            "parameters": {
+                "rule": {
+                    "interval": [
+                        {
+                            "field": "hours",
+                            "hoursInterval": 6
+                        }
+                    ]
+                }
+            },
+            "type": "n8n-nodes-base.scheduleTrigger",
+            "typeVersion": 1.3,
+            "position": [
+                400,
+                300
+            ],
+            "id": "43d44267-c4de-401d-acda-c7493168b4fd",
+            "name": "Schedule Trigger"
+        },
+        {
+            "parameters": {
+                "resource": "folder",
+                "operation": "list",
+                "path": "/AI_Docs"
+            },
+            "type": "n8n-nodes-base.nextCloud",
+            "typeVersion": 1,
+            "position": [
+                620,
+                300
+            ],
+            "id": "95363825-f5b7-4d5b-8939-1663a531c172",
+            "name": "List NextCloud Folder",
+            "credentials": {
+                "nextCloudApi": {
+                    "id": "YOUR_CREDENTIAL_ID",
+                    "name": "NextCloud account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "operation": "download",
+                "path": "={{ $json.path }}"
+            },
+            "type": "n8n-nodes-base.nextCloud",
+            "typeVersion": 1,
+            "position": [
+                840,
+                300
+            ],
+            "id": "0067118a-1a16-4a5a-9ceb-b9f73279fb5f",
+            "name": "Download File",
+            "credentials": {
+                "nextCloudApi": {
+                    "id": "YOUR_CREDENTIAL_ID",
+                    "name": "NextCloud account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "operation": "text",
+                "destinationKey": "text",
+                "options": {}
+            },
+            "type": "n8n-nodes-base.extractFromFile",
+            "typeVersion": 1.1,
+            "position": [
+                1060,
+                300
+            ],
+            "id": "1cf9e3ff-a53e-4870-843e-e31784abaf58",
+            "name": "Extract Text"
+        },
+        {
+            "parameters": {
+                "jsCode": "function uuidv4() {\n  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {\n    var r = Math.random() * 16 | 0, v = c == 'x' ? r : (r & 0x3 | 0x8);\n    return v.toString(16);\n  });\n}\n\nconst newItems = [];\nfor (const item of $input.all()) {\n  const text = item.json.text || \"\";\n  if (!text) continue;\n  \n  const chunkSize = 800;\n  for (let i = 0; i < text.length; i += chunkSize) {\n    newItems.push({\n      json: {\n        text: text.slice(i, i + chunkSize),\n        source: item.json.fileName || \"unknown\",\n        id: uuidv4()\n      }\n    });\n  }\n}\nreturn newItems;"
+            },
+            "id": "6b115459-da16-4c09-bc1c-a5afa127bac4",
+            "name": "Chunk Text",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                1280,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "https://openrouter.ai/api/v1/embeddings",
+                "sendHeaders": true,
+                "headerParameters": {
+                    "parameters": [
+                        {
+                            "name": "Authorization",
+                            "value": "Bearer YOUR_OPENROUTER_API_KEY"
+                        }
+                    ]
+                },
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={{ { \"input\": $json.text, \"model\": \"text-embedding-3-small\" } }}",
+                "options": {}
+            },
+            "id": "86a10fa9-0ff5-4c97-a71f-2ea61b87469e",
+            "name": "Embed Chunk (OpenRouter)",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1500,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "method": "PUT",
+                "url": "http://qdrant:6333/collections/documents/points?wait=true",
+                "sendHeaders": true,
+                "headerParameters": {
+                    "parameters": [
+                        {
+                            "name": "api-key",
+                            "value": "YOUR_QDRANT_API_KEY"
+                        }
+                    ]
+                },
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={{ { \"points\": [ { \"id\": $('Chunk Text').item.json.id, \"vector\": $json.data[0].embedding, \"payload\": { \"text\": $('Chunk Text').item.json.text, \"source\": $('Chunk Text').item.json.source } } ] } }}",
+                "options": {}
+            },
+            "id": "de763d51-ffa6-4a60-af0f-53582491a163",
+            "name": "Push to Qdrant",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1720,
+                300
+            ]
+        }
+    ],
+    "connections": {
+        "Schedule Trigger": {
+            "main": [
+                [
+                    {
+                        "node": "List NextCloud Folder",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "List NextCloud Folder": {
+            "main": [
+                [
+                    {
+                        "node": "Download File",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Download File": {
+            "main": [
+                [
+                    {
+                        "node": "Extract Text",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Extract Text": {
+            "main": [
+                [
+                    {
+                        "node": "Chunk Text",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Chunk Text": {
+            "main": [
+                [
+                    {
+                        "node": "Embed Chunk (OpenRouter)",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Embed Chunk (OpenRouter)": {
+            "main": [
+                [
+                    {
+                        "node": "Push to Qdrant",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    }
+}

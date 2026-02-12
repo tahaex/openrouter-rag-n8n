@@ -1,0 +1,204 @@
+{
+    "name": "OpenRouter RAG - Query Webhook",
+    "nodes": [
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "openrouter-rag",
+                "responseMode": "responseNode",
+                "options": {}
+            },
+            "id": "21f153e8-fd78-47fe-98fb-c9f96c99bf5c",
+            "name": "Webhook",
+            "type": "n8n-nodes-base.webhook",
+            "typeVersion": 1,
+            "position": [
+                400,
+                300
+            ],
+            "webhookId": "rag-query-webhook"
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "https://openrouter.ai/api/v1/embeddings",
+                "sendHeaders": true,
+                "headerParameters": {
+                    "parameters": [
+                        {
+                            "name": "Authorization",
+                            "value": "Bearer YOUR_OPENROUTER_API_KEY"
+                        },
+                        {
+                            "name": "HTTP-Referer",
+                            "value": "https://yourdomain.com"
+                        },
+                        {
+                            "name": "X-Title",
+                            "value": "RAG Pipeline"
+                        }
+                    ]
+                },
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={{ { \"input\": $json.message || $json.body.message, \"model\": \"text-embedding-3-small\" } }}",
+                "options": {}
+            },
+            "id": "8eba0ddc-02de-4679-b4be-7557ca98cb49",
+            "name": "Embed Query",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                620,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "http://qdrant:6333/collections/documents/points/search",
+                "sendHeaders": true,
+                "headerParameters": {
+                    "parameters": [
+                        {
+                            "name": "api-key",
+                            "value": "YOUR_QDRANT_API_KEY"
+                        }
+                    ]
+                },
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={{ { \"vector\": $json.data[0].embedding, \"limit\": 5, \"with_payload\": true } }}",
+                "options": {}
+            },
+            "id": "5179bbb6-797b-4d97-8b46-b72cea72f172",
+            "name": "Search Qdrant",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                840,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "const results = $input.all();\nconst contextItems = results[0].json.result || [];\nconst context = contextItems.map(r => r.payload.text).join(\"\\n---\\n\");\n\nconst webhookData = $('Webhook').item.json;\nconst query = webhookData.message || (webhookData.body && webhookData.body.message);\n\nreturn { context: context, query: query };"
+            },
+            "id": "9413c28a-de30-4f27-a6ee-58f617d73b11",
+            "name": "Format Context",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 2,
+            "position": [
+                1060,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "method": "POST",
+                "url": "https://openrouter.ai/api/v1/chat/completions",
+                "sendHeaders": true,
+                "headerParameters": {
+                    "parameters": [
+                        {
+                            "name": "Authorization",
+                            "value": "Bearer YOUR_OPENROUTER_API_KEY"
+                        },
+                        {
+                            "name": "HTTP-Referer",
+                            "value": "https://yourdomain.com"
+                        },
+                        {
+                            "name": "X-Title",
+                            "value": "RAG Pipeline"
+                        }
+                    ]
+                },
+                "sendBody": true,
+                "specifyBody": "json",
+                "jsonBody": "={{ { \"model\": \"google/gemini-2.0-flash-001\", \"messages\": [ { \"role\": \"system\", \"content\": \"You are a helpful AI assistant. Use this context to answer:\\n\\n\" + $json.context }, { \"role\": \"user\", \"content\": $json.query } ] } }}",
+                "options": {}
+            },
+            "id": "fe61ef2b-7f96-4c4c-b22d-7299ed7a3319",
+            "name": "LLM Chat",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 4.1,
+            "position": [
+                1280,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "respondWith": "json",
+                "responseBody": "={{ JSON.stringify({ output: $json.choices[0].message.content, source: 'openrouter-rag' }) }}",
+                "options": {}
+            },
+            "id": "6709e4c4-d180-4c28-8269-5ff065692d59",
+            "name": "Respond to Webhook",
+            "type": "n8n-nodes-base.respondToWebhook",
+            "typeVersion": 1,
+            "position": [
+                1500,
+                300
+            ]
+        }
+    ],
+    "connections": {
+        "Webhook": {
+            "main": [
+                [
+                    {
+                        "node": "Embed Query",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Embed Query": {
+            "main": [
+                [
+                    {
+                        "node": "Search Qdrant",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Search Qdrant": {
+            "main": [
+                [
+                    {
+                        "node": "Format Context",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "Format Context": {
+            "main": [
+                [
+                    {
+                        "node": "LLM Chat",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "LLM Chat": {
+            "main": [
+                [
+                    {
+                        "node": "Respond to Webhook",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    }
+}
